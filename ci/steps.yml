@@ -393,7 +393,7 @@ steps:
     and(
       eq(variables['Agent.OS'], 'Windows_NT'),
       eq(variables['TOOLCHAIN'], 'MSVC'),
-      ne(variables['MODULE'], ''),
+      contains(variables['MODULES'], 'qtnetworkauth')
     )
   displayName: build test with qmake with MSVC with extra module
 - bash: |
