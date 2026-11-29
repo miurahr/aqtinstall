@@ -309,6 +309,10 @@ steps:
   condition: |
     and(
       eq(variables['Agent.OS'], 'Windows_NT'),
+      or(
+        eq(variables['TOOLCHAIN'], 'MSVC'),
+        eq(variables['TOOLCHAIN'], 'MINGW')
+      ),
       eq(variables['MODULE'], ''),
       eq(variables['SUBCOMMAND'], 'install-qt')
     )
