@@ -296,7 +296,7 @@ steps:
       if (-not [string]::IsNullOrEmpty($env:QT_BASE_MIRROR)) {
         $aqtArgs += @('-b', $env:QT_BASE_MIRROR)
       }
-      $aqtArgs += @('--outputdir', "$(Build.BinariesDirectory)/Qt", '$(HOST)', 'desktop', '$(MINGW_TOOL_NAME)', 'qt.tools.$(MINGW_VARIANT)')
+      $aqtArgs += @('--outputdir', "$(Build.BinariesDirectory)\Qt", '$(HOST)', 'desktop', '$(MINGW_TOOL_NAME)', 'qt.tools.$(MINGW_VARIANT)')
 
       python @aqtArgs
       Write-Host 'Successfully installed tools_mingw'
@@ -304,7 +304,14 @@ steps:
       Write-Host "Path == $env:Path"
     }
 
-    & "$(WIN_QT_BINDIR)\qt-cmake" -G Ninja -DCMAKE_BUILD_TYPE=Release -B bld -S "$(Build.SourcesDirectory)/ci/helloworld"
+    $srcDir = $env:BUILD_SOURCESDIRECTORY -replace '\\', '/'
+    $cmakeArgs = @('-G',  'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-B', 'bld', '-S', "$srcDir/ci/helloworld")
+    # overriding QT_HOST_PATH is only required if fail to patch Qt6Dependencies.cmake
+    if (-not [string]::IsNullOrEmpty($env:WIN_AUTODESK_QT_BINDIR) -and ($env:WIN_AUTODESK_QT_BINDIR -ne $env:WIN_QT_BINDIR)) {
+      $qtHostDir= ((Split-Path -Path $env:WIN_AUTODESK_QT_BINDIR -Parent) -replace '\\', '/')
+      $cmakeArgs += ("-DQT_HOST_PATH=$qtHostDir" )
+    }
+    & "$(WIN_QT_BINDIR)\qt-cmake" @cmakeArgs
     cmake --build bld
   condition: |
     and(
