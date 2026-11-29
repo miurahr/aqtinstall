@@ -230,34 +230,42 @@ steps:
 - powershell: |
     if ('$(ARCH)' -like '*msvc*') {
       Write-Host '##vso[task.setvariable variable=TOOLCHAIN]MSVC'
-    }
-    if ('$(ARCH)' -like '*mingw*') {
+
+      if ('$(ARCH)' -like 'win64_msvc*_arm64*') {
+        Write-Host '##vso[task.setvariable variable=ARCHITECTURE]amd64_arm64'
+        Write-Host '##vso[task.setvariable variable=HOSTARCH]amd64'
+        Write-Host '##vso[task.setvariable variable=TARGETARCH]arm64'
+      } elseif ('$(ARCH)' -like 'win64_msvc*') {
+        Write-Host '##vso[task.setvariable variable=ARCHITECTURE]amd64'
+        Write-Host '##vso[task.setvariable variable=HOSTARCH]amd64'
+        Write-Host '##vso[task.setvariable variable=TARGETARCH]amd64'
+      } else {
+        Write-Host '##vso[task.setvariable variable=ARCHITECTURE]x86'
+        Write-Host '##vso[task.setvariable variable=HOSTARCH]x86'
+        Write-Host '##vso[task.setvariable variable=TARGETARCH]x86'
+      }
+
+      $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+      if (-not (Test-Path $vswhere)) {
+        throw "vswhere.exe not found: $vswhere"
+      }
+
+      $vsPath = & $vswhere -latest -products '*' -property installationPath
+      if (-not $vsPath) {
+        throw 'Visual Studio installation not found'
+      }
+
+      $devShell = Join-Path $vsPath 'Common7\Tools\Launch-VsDevShell.ps1'
+      if (-not (Test-Path $devShell)) {
+        throw "Launch-VsDevShell.ps1 not found: $devShell"
+      }
+      Write-Host "##vso[task.setvariable variable=DEVSHELL]$devShell"
+    } elseif ('$(ARCH)' -like '*mingw*') {
       Write-Host '##vso[task.setvariable variable=TOOLCHAIN]MINGW'
     }
-    if ('$(ARCH)' -like 'win64_msvc*_arm64*') {
-      Write-Host '##vso[task.setvariable variable=ARCHITECTURE]amd64_arm64'
-    } elseif ('$(ARCH)' -like 'win64_msvc*') {
-      Write-Host '##vso[task.setvariable variable=ARCHITECTURE]amd64'
-    } else {
-      Write-Host '##vso[task.setvariable variable=ARCHITECTURE]x86'
-    }
-    if ('$(ARCH)' -like '*msvc*') {
-      Write-Host '##vso[task.setvariable variable=VSVER]2022'
-    }
-    cd $(WIN_QT_BINDIR)
-    $jomurl = 'https://download.qt.io/official_releases/jom/' + $env:JOM
-    Invoke-WebRequest -Uri $jomurl -OutFile $env:JOM
-    if ((Get-FileHash $env:JOM -Algorithm MD5).Hash -ne $env:MD5) {
-      Write-Host "##vso[task.logissue type=error]Invalid MD5 hash for a downloaded $env:JOM ... aborting" 
-      exit 1
-    }
-    unzip $env:JOM
   condition: |
     and(eq(variables['Agent.OS'], 'Windows_NT'), 
         eq(variables['SUBCOMMAND'], 'install-qt'))
-  env:
-    JOM: jom_1_1_7.zip
-    MD5: d3271c103e3ee9f67c3adced18db2e68
   displayName: Detect toolchain for Windows and update PATH
 
 # When no modules
@@ -278,53 +286,33 @@ steps:
       eq(variables['SUBCOMMAND'], 'install-qt')
     )
   displayName: Build test with qmake for Linux and macOS w/o extra module
-# Update the MSVC build step to use the new compiler flags
-- powershell: |
+- pwsh: |
+    $PSNativeCommandUseErrorActionPreference = $true
     if ( $env:TOOLCHAIN -eq 'MSVC' ) {
-      $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-      if (-not (Test-Path $vswhere)) {
-        throw "vswhere.exe not found: $vswhere"
-      }
-
-      $vsPath = & $vswhere -latest -products '*' -property installationPath
-      if (-not $vsPath) {
-        throw 'Visual Studio installation not found'
-      }
-
-      $devShell = Join-Path $vsPath 'Common7\Tools\Launch-VsDevShell.ps1'
-      if (-not (Test-Path $devShell)) {
-        throw "Launch-VsDevShell.ps1 not found: $devShell"
-      }
-
-      $parts = '$(ARCHITECTURE)' -split '_'
-      $hostArch = $parts[0]
-      # If there is a second part, use it; otherwise, default to the host architecture
-      $targetArch = if ($parts.Count -gt 1) { $parts[1] } else { $parts[0] }
-      & $devShell -Arch $targetArch -HostArch $hostArch -SkipAutomaticLocation
-
-      $env:Path += ";$(WIN_QT_BINDIR)"
-      qmake $(Build.SourcesDirectory)/ci/helloworld
-      jom
+      & "$env:DEVSHELL" -Arch $env:TARGETARCH -HostArch $env:HOSTARCH -SkipAutomaticLocation
     } elseif ( $env:TOOLCHAIN -eq 'MINGW' ) {
-      python -m aqt install-tool $(if (($QT_BASE_MIRROR + "") -ne "") { "-b $QT_BASE_MIRROR" } else {""}) `
-        --outputdir $(Build.BinariesDirectory)/Qt $(HOST) desktop $(MINGW_TOOL_NAME) qt.tools.$(MINGW_VARIANT)
-      if ($?) {
-        Write-Host 'Successfully installed tools_mingw'
-      } else {
-        throw 'Failed to install tools_mingw'
+      # Install matching MinGW toolchain via aqt (GCC or Clang/LLVM-MinGW) so the compiler/stdlib ABI matches Qt binaries
+      $aqtArgs = @('-m', 'aqt', 'install-tool')
+      if (-not [string]::IsNullOrEmpty($env:QT_BASE_MIRROR)) {
+        $aqtArgs += @('-b', $env:QT_BASE_MIRROR)
       }
+      $aqtArgs += @('--outputdir', "$(Build.BinariesDirectory)/Qt", '$(HOST)', 'desktop', '$(MINGW_TOOL_NAME)', 'qt.tools.$(MINGW_VARIANT)')
+
+      python @aqtArgs
+      Write-Host 'Successfully installed tools_mingw'
       Set-Item -Path Env:Path -Value ("$(Build.BinariesDirectory)\Qt\Tools\$(MINGW_FOLDER)\bin;$(WIN_QT_BINDIR);" + $Env:Path)
-      Write-Host "Path == " + $env:Path
-      qmake $(Build.SourcesDirectory)\ci\helloworld
-      mingw32-make
+      Write-Host "Path == $env:Path"
     }
+
+    & "$(WIN_QT_BINDIR)\qt-cmake" -G Ninja -DCMAKE_BUILD_TYPE=Release -B bld -S "$(Build.SourcesDirectory)/ci/helloworld"
+    cmake --build bld
   condition: |
     and(
       eq(variables['Agent.OS'], 'Windows_NT'),
       eq(variables['MODULE'], ''),
       eq(variables['SUBCOMMAND'], 'install-qt')
     )
-  displayName: build test with qmake w/o extra module
+  displayName: build test with cmake + ninja w/o extra module
   env:
     AQT_CONFIG: $(Build.SourcesDirectory)/ci/settings.ini
     LOG_CFG: $(Build.SourcesDirectory)/ci/logging.ini
@@ -402,7 +390,6 @@ steps:
       eq(variables['Agent.OS'], 'Windows_NT'),
       eq(variables['TOOLCHAIN'], 'MSVC'),
       ne(variables['MODULE'], ''),
-      ne(variables['VSVER'], '2022')
     )
   displayName: build test with qmake with MSVC with extra module
 - bash: |
