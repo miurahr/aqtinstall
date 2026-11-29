@@ -298,6 +298,7 @@ steps:
       }
       $aqtArgs += @('--outputdir', "$(Build.BinariesDirectory)\Qt", '$(HOST)', 'desktop', '$(MINGW_TOOL_NAME)', 'qt.tools.$(MINGW_VARIANT)')
 
+      Write-Host "Running: python $($aqtArgs -join ' ')"
       python @aqtArgs
       Write-Host 'Successfully installed tools_mingw'
       Set-Item -Path Env:Path -Value ("$(Build.BinariesDirectory)\Qt\Tools\$(MINGW_FOLDER)\bin;$(WIN_QT_BINDIR);" + $Env:Path)
@@ -307,10 +308,20 @@ steps:
     $srcDir = $env:BUILD_SOURCESDIRECTORY -replace '\\', '/'
     $cmakeArgs = @('-G',  'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-B', 'bld', '-S', "$srcDir/ci/helloworld")
     # overriding QT_HOST_PATH is only required if fail to patch Qt6Dependencies.cmake
-    if (-not [string]::IsNullOrEmpty($env:WIN_AUTODESK_QT_BINDIR) -and ($env:WIN_AUTODESK_QT_BINDIR -ne $env:WIN_QT_BINDIR)) {
-      $qtHostDir= ((Split-Path -Path $env:WIN_AUTODESK_QT_BINDIR -Parent) -replace '\\', '/')
-      $cmakeArgs += ("-DQT_HOST_PATH=$qtHostDir" )
+    if ($env:IS_AUTODESKTOP -eq 'True') {
+      $targetQtDir = Split-Path -Path $env:WIN_QT_BINDIR -Parent
+      $qtVersionDir = Split-Path -Path $targetQtDir -Parent
+      $hostFolder = Get-ChildItem -Path $qtVersionDir -Directory |
+        Where-Object { $_.FullName -ne $targetQtDir } |
+        Select-Object -First 1 -ExpandProperty FullName
+
+      if ($hostFolder) {
+        $qtHostDir = $hostFolder -replace '\\', '/'
+        $cmakeArgs += "-DQT_HOST_PATH=$qtHostDir"
+      }
     }
+
+    Write-Host "Running: $(WIN_QT_BINDIR)\qt-cmake $($cmakeArgs -join ' ')"
     & "$(WIN_QT_BINDIR)\qt-cmake" @cmakeArgs
     cmake --build bld
   condition: |
