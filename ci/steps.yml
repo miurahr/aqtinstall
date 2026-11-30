@@ -271,9 +271,8 @@ steps:
 # When no modules
 - script: |
     set -ex
-    export PATH=$(QT_BINDIR):$PATH
-    qmake $(Build.SourcesDirectory)/ci/helloworld
-    make
+    "$(QT_BINDIR)/qt-cmake" -G  Ninja -DCMAKE_BUILD_TYPE=Release -B bld -S "$(Build.SourcesDirectory)/ci/helloworld"
+    cmake --build bld
   condition: |
     and(
       eq( variables['TARGET'], 'desktop' ),
@@ -285,7 +284,7 @@ steps:
       eq(variables['MODULE'], ''),
       eq(variables['SUBCOMMAND'], 'install-qt')
     )
-  displayName: Build test with qmake for Linux and macOS w/o extra module
+  displayName: Build test with cmake + ninja for Linux and macOS w/o extra module
 - pwsh: |
     $PSNativeCommandUseErrorActionPreference = $true
     if ( $env:TOOLCHAIN -eq 'MSVC' ) {
