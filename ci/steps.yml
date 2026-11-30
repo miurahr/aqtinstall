@@ -305,8 +305,7 @@ steps:
       Write-Host "Path == $env:Path"
     }
 
-    $srcDir = $env:BUILD_SOURCESDIRECTORY -replace '\\', '/'
-    $cmakeArgs = @('-G',  'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-B', 'bld', '-S', "$srcDir/ci/helloworld")
+    $cmakeArgs = @('-G',  'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-B', 'bld', '-S', "$(Build.SourcesDirectory)\ci\helloworld")
     # overriding QT_HOST_PATH is only required if fail to patch Qt6Dependencies.cmake
     if ($env:IS_AUTODESKTOP -eq 'True') {
       $targetQtDir = Split-Path -Path $env:WIN_QT_BINDIR -Parent
