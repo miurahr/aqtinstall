@@ -1028,8 +1028,8 @@ class MetadataFactory:
                 parent_url = posixpath.join(to_url(), parent)
                 try:
                     module_repos = self.fetch_module_repo_folders(parent_url, main_repo)
-                except (ArchiveDownloadError, ArchiveConnectionError):
-                    getLogger("aqt.metadata").debug(f"Cannot list {parent_url}, module repositories skipped.")
+                except (ArchiveDownloadError, ArchiveConnectionError) as e:
+                    getLogger("aqt.metadata").warning(f"Cannot list {parent_url}, module repositories skipped: {e}")
                     module_repos = []
                 module_repo_folders = [posixpath.join(parent, module_repo) for module_repo in module_repos]
 
@@ -1040,10 +1040,10 @@ class MetadataFactory:
                 xml = self.fetch_http(rest_of_url) if not Settings.ignore_hash else self.fetch_http(rest_of_url, False)
             except ArchiveChecksumError:
                 raise
-            except (ArchiveDownloadError, ArchiveConnectionError):
+            except (ArchiveDownloadError, ArchiveConnectionError) as e:
                 if folder not in module_repo_folders:
                     raise
-                getLogger("aqt.metadata").debug(f"Cannot download Updates.xml of {folder}")
+                getLogger("aqt.metadata").warning(f"Cannot download Updates.xml of {folder}, its modules are skipped: {e}")
                 continue
             result.update(
                 xml_to_modules(
