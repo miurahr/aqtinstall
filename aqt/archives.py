@@ -517,11 +517,14 @@ class QtArchives:
         for folder in module_repos:
             module_folder = posixpath.join(parent_folder, folder)
             try:
-                update_xml_text = self._download_update_xml(posixpath.join(module_folder, "Updates.xml"))
+                update_xml_text = self._download_update_xml(posixpath.join(module_folder, "Updates.xml"), True)
             except ArchiveChecksumError:
                 raise
             except (ArchiveDownloadError, ArchiveConnectionError) as e:
                 self._skip_module_repo(f"Cannot download Updates.xml of the module repository {folder}: {e}")
+                continue
+            if update_xml_text is None:
+                self._skip_module_repo(f"Cannot download the checksum of Updates.xml of the module repository {folder}")
                 continue
             if update_xml_text:
                 self.logger.info("Found module repository {}".format(folder))
