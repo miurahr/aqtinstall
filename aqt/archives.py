@@ -33,7 +33,14 @@ from xml.etree.ElementTree import Element  # noqa
 
 from defusedxml import ElementTree
 
-from aqt.exceptions import ArchiveDownloadError, ArchiveListError, ChecksumDownloadFailure, CliInputError, NoPackageFound
+from aqt.exceptions import (
+    ArchiveConnectionError,
+    ArchiveDownloadError,
+    ArchiveListError,
+    ChecksumDownloadFailure,
+    CliInputError,
+    NoPackageFound,
+)
 from aqt.helper import Settings, effective_package_name, get_hash, getUrl, ssplit
 from aqt.metadata import ArchiveId, MetadataFactory, QtRepoProperty, Version
 
@@ -445,7 +452,7 @@ class QtArchives:
             )
         else:
             name = f"qt{self.version.major}_{self._version_str()}{self._arch_ext()}"
-        self._get_archives_base(name)
+        self._get_archives_base(name, include_split_modules=True)
 
     def _resolve_os_segment(self) -> str:
         """Return the OS segment used in the repository path.
@@ -471,7 +478,7 @@ class QtArchives:
         """Build the main repository folder path for Updates.xml."""
         return posixpath.join("online/qtsdkrepository", os_segment, self.target, name)
 
-    def _get_archives_base(self, name):
+    def _get_archives_base(self, name, *, include_split_modules: bool = False):
         os_segment = self._resolve_os_segment()
         os_target_folder = self._main_repo_folder(os_segment, name)
         update_xml_url = posixpath.join(os_target_folder, "Updates.xml")
@@ -482,7 +489,25 @@ class QtArchives:
         if self.version >= Version("6.8.0"):
             update_xmls.extend(self._collect_extension_update_xmls(os_segment))
 
+        if include_split_modules:
+            update_xmls.extend(self._collect_split_module_update_xmls(os_segment, name))
+
         self._parse_update_xmls(update_xmls, self._target_packages())
+
+    def _collect_split_module_update_xmls(self, os_segment: str, sdk_folder: str) -> List[UpdateXmls]:
+        archive_id = ArchiveId("qt", self.os_name, self.target)
+        results: List[UpdateXmls] = []
+        for module, folder in archive_id.split_module_folders(self.version, sdk_folder).items():
+            if not self.all_extra and self.mod_list.isdisjoint((module, f"{module}.debug_information")):
+                continue
+            target_folder = self._main_repo_folder(os_segment, folder)
+            try:
+                xml = self._download_update_xml(posixpath.join(target_folder, "Updates.xml"), silent=True)
+            except (ArchiveConnectionError, ArchiveDownloadError):
+                continue
+            if xml:
+                results.append(UpdateXmls(target_folder, xml))
+        return results
 
     def _compute_extension_arch(self, os_segment: str) -> Optional[str]:
         """Normalize the arch segment for extension repositories (Qt >= 6.8).
