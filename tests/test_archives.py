@@ -11,7 +11,7 @@ import pytest
 from aqt.archives import ModuleToPackage, QtArchives, QtPackage, SrcDocExamplesArchives, ToolArchives, Updates
 from aqt.exceptions import ArchiveListError, NoPackageFound
 from aqt.helper import Settings
-from aqt.metadata import Version
+from aqt.metadata import QtRepoProperty, Version
 
 
 @pytest.fixture(autouse=True)
@@ -729,3 +729,43 @@ def test_missing_extension_version(monkeypatch, missing, qualified):
             modules=["qtpdf@6.140.0" if qualified else "qtpdf"],
             is_include_base_package=False,
         )
+
+
+@pytest.mark.parametrize("modules,all_extra", [([], False), (["qt3d"], False), (["all"], True)])
+def test_install_split_windows_qt3d(monkeypatch, modules, all_extra):
+    arch = "win64_msvc2022_64"
+    root = "online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64"
+    base_package = f"qt.qt6.6121.{arch}"
+    qt3d_package = f"qt.qt6.6121.addons.qt3d.{arch}"
+    requests = []
+    monkeypatch.setattr(QtRepoProperty, "known_extensions", lambda version: {})
+
+    def download(self, url, silent=False):
+        requests.append(url)
+        if url == f"{root}/Updates.xml":
+            package, archive = base_package, "qtbase-test.7z"
+        else:
+            assert url == f"{root}_qt3d/Updates.xml"
+            package, archive = qt3d_package, "qt3d-test.7z"
+        return f"""<Updates><PackageUpdate>
+          <Name>{package}</Name><Version>6.12.1-123</Version>
+          <DownloadableArchives>{archive}</DownloadableArchives>
+          <Operations><Operation name="Extract">
+            <Argument>@TargetDir@/6.12.1/msvc2022_64</Argument><Argument>{archive}</Argument>
+          </Operation></Operations>
+        </PackageUpdate></Updates>"""
+
+    monkeypatch.setattr(QtArchives, "_download_update_xml", download)
+    archives = QtArchives(
+        "windows", "desktop", "6.12.1", arch, Settings.baseurl, modules=modules, all_extra=all_extra
+    ).get_packages()
+
+    assert archives[0].pkg_update_name == base_package
+    assert requests[0] == f"{root}/Updates.xml"
+    if modules:
+        assert requests[1:] == [f"{root}_qt3d/Updates.xml"]
+        assert len(archives) == 2
+        assert archives[1].archive_path == f"{root}_qt3d/{qt3d_package}/6.12.1-123qt3d-test.7z"
+        assert archives[1].archive_install_path == "6.12.1/msvc2022_64"
+    else:
+        assert len(archives) == len(requests) == 1
