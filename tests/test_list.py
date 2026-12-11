@@ -1453,3 +1453,43 @@ def test_list_versioned_extensions(monkeypatch, long_listing, qt_version, missin
 def test_known_extensions_versioning(qt_version):
     expected = {} if qt_version == "6.7.0" else {"qtpdf": Version("6.12.0"), "qtwebengine": Version("6.12.0")}
     assert QtRepoProperty.known_extensions(Version(qt_version)) == expected
+
+
+@pytest.mark.parametrize("missing", [False, True])
+@pytest.mark.parametrize(
+    "host,arch,sdk_folder",
+    [
+        ("windows", "win64_msvc2022_64", "qt6_6121_msvc2022_64"),
+        ("windows_arm64", "win64_msvc2022_arm64", "qt6_6121"),
+    ],
+)
+def test_list_split_windows_qt3d(monkeypatch, missing, host, arch, sdk_folder):
+    factory = MetadataFactory(ArchiveId("qt", host, "desktop"))
+    monkeypatch.setattr(QtRepoProperty, "known_extensions", lambda version: {})
+    module_name = f"qt.qt6.6121.addons.qt3d.{arch}"
+
+    def fetch_http(path, is_check_hash=True):
+        if path.endswith(f"/qt6_6121/{sdk_folder}/Updates.xml"):
+            return "<Updates/>"
+        assert path.endswith(f"/qt6_6121/{sdk_folder}_qt3d/Updates.xml")
+        if missing:
+            raise ArchiveDownloadError("No split module catalog")
+        return f"""<Updates><PackageUpdate>
+          <Name>{module_name}</Name><DisplayName>Qt 3D</DisplayName>
+          <DownloadableArchives>qt3d-test.7z</DownloadableArchives>
+          <UpdateFile CompressedSize="100" UncompressedSize="1000"/>
+        </PackageUpdate></Updates>"""
+
+    monkeypatch.setattr(factory, "fetch_http", fetch_http)
+    version = Version("6.12.1")
+    assert factory.fetch_modules(version, arch) == ([] if missing else ["qt3d"])
+    details = factory.fetch_long_modules(version, arch).table_data
+    if missing:
+        assert not details
+        assert factory.fetch_archives(version, arch, ["all"]) == []
+        with pytest.raises(CliInputError, match=r"The requested modules were not located: \['qt3d'\]"):
+            factory.fetch_archives(version, arch, ["qt3d"])
+    else:
+        assert details["qt3d"]["DisplayName"] == "Qt 3D"
+        assert factory.fetch_archives(version, arch, ["qt3d"]) == ["qt3d"]
+        assert factory.fetch_archives(version, arch, ["all"]) == ["qt3d"]

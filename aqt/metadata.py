@@ -347,6 +347,12 @@ class ArchiveId:
         else:
             return f"{folderForVersion}/{folderForVersionAndExtension}"
 
+    def split_module_folders(self, version: Version, sdk_folder: str) -> Dict[str, str]:
+        """Map modules in sibling SDK catalogs to their repository folders."""
+        if self.host in ("windows", "windows_arm64") and self.target == "desktop" and version == Version("6.12.1"):
+            return {"qt3d": f"{sdk_folder}_qt3d"}
+        return {}
+
     def all_extensions(self, version: Version) -> List[str]:
         if self.target == "ios" and version >= Version("6.12.0"):
             return sorted(ArchiveId.EXTENSIONS_IOS_QT6_12)
@@ -1057,13 +1063,27 @@ class MetadataFactory:
                     modules[name] = metadata[package]
         return modules
 
+    def _fetch_qt_module_metadata(
+        self, version: Version, version_str: str, arch: str, predicate: Optional[Callable[[Element], bool]] = None
+    ) -> Dict[str, Dict[str, str]]:
+        extension = QtRepoProperty.extension_for_arch(arch, version)
+        sdk_folder = self.archive_id.to_folder(version, version_str, extension)
+        metadata = self._fetch_module_metadata(sdk_folder, predicate)
+        for folder in self.archive_id.split_module_folders(version, sdk_folder).values():
+            try:
+                split_metadata = self._fetch_module_metadata(folder, predicate)
+            except (ArchiveConnectionError, ArchiveDownloadError):
+                continue
+            for name, package in split_metadata.items():
+                metadata.setdefault(name, package)
+        return metadata
+
     def fetch_modules(self, version: Version, arch: str) -> List[str]:
         """Returns list of modules"""
-        extension = QtRepoProperty.extension_for_arch(arch, version)
         qt_ver_str = self._get_qt_version_str(version)
         # Example: re.compile(r"^(preview\.)?qt\.(qt5\.)?590\.(.+)$")
         pattern = re.compile(r"^(preview\.)?qt\.(qt" + str(version.major) + r"\.)?" + qt_ver_str + r"\.(.+)$")
-        modules_meta = self._fetch_module_metadata(self.archive_id.to_folder(version, qt_ver_str, extension))
+        modules_meta = self._fetch_qt_module_metadata(version, qt_ver_str, arch)
 
         def to_module_arch(name: str) -> Tuple[Optional[str], Optional[str]]:
             _match = pattern.match(name)
@@ -1095,7 +1115,6 @@ class MetadataFactory:
 
     def fetch_long_modules(self, version: Version, arch: str) -> ModuleData:
         """Returns long listing of modules"""
-        extension = QtRepoProperty.extension_for_arch(arch, version)
         qt_ver_str = self._get_qt_version_str(version)
         # Example: re.compile(r"^(preview\.)?qt\.(qt5\.)?590(\.addons)?\.(?P<module>[^.]+)\.gcc_64$")
         #          qt.qt6.680.addons.qtwebsockets.win64_msvc2022_64
@@ -1113,7 +1132,7 @@ class MetadataFactory:
         def matches_arch(element: Element) -> bool:
             return bool(pattern.match(effective_package_name(MetadataFactory.require_text(element, "Name"))))
 
-        modules_meta = self._fetch_module_metadata(self.archive_id.to_folder(version, qt_ver_str, extension), matches_arch)
+        modules_meta = self._fetch_qt_module_metadata(version, qt_ver_str, arch, matches_arch)
         m: Dict[str, Dict[str, str]] = {}
         for key, value in modules_meta.items():
             match = pattern.match(key)
@@ -1154,7 +1173,6 @@ class MetadataFactory:
         return self.fetch_archives(version, cmd_type, [], is_sde=True)
 
     def fetch_archives(self, version: Version, arch: str, modules: List[str], is_sde: bool = False) -> List[str]:
-        extension = QtRepoProperty.sde_ext(version) if is_sde else QtRepoProperty.extension_for_arch(arch, version)
         qt_version_str = self._get_qt_version_str(version)
         nonempty = MetadataFactory._has_nonempty_downloads
 
@@ -1174,9 +1192,11 @@ class MetadataFactory:
 
         predicate = no_modules if not modules else all_modules if "all" in modules else specify_modules
         try:
-            mod_metadata = self._fetch_module_metadata(
-                self.archive_id.to_folder(version, qt_version_str, extension), predicate=predicate
-            )
+            if is_sde:
+                folder = self.archive_id.to_folder(version, qt_version_str, QtRepoProperty.sde_ext(version))
+                mod_metadata = self._fetch_module_metadata(folder, predicate=predicate)
+            else:
+                mod_metadata = self._fetch_qt_module_metadata(version, qt_version_str, arch, predicate=predicate)
         except (AttributeError, ValueError) as e:
             raise ArchiveListError(f"Downloaded metadata is corrupted. {e}") from e
 
