@@ -1486,5 +1486,10 @@ def test_list_split_windows_qt3d(monkeypatch, missing, host, arch, sdk_folder):
     details = factory.fetch_long_modules(version, arch).table_data
     if missing:
         assert not details
+        assert factory.fetch_archives(version, arch, ["all"]) == []
+        with pytest.raises(CliInputError, match=r"The requested modules were not located: \['qt3d'\]"):
+            factory.fetch_archives(version, arch, ["qt3d"])
     else:
         assert details["qt3d"]["DisplayName"] == "Qt 3D"
+        assert factory.fetch_archives(version, arch, ["qt3d"]) == ["qt3d"]
+        assert factory.fetch_archives(version, arch, ["all"]) == ["qt3d"]

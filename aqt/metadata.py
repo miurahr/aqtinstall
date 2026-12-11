@@ -1173,7 +1173,6 @@ class MetadataFactory:
         return self.fetch_archives(version, cmd_type, [], is_sde=True)
 
     def fetch_archives(self, version: Version, arch: str, modules: List[str], is_sde: bool = False) -> List[str]:
-        extension = QtRepoProperty.sde_ext(version) if is_sde else QtRepoProperty.extension_for_arch(arch, version)
         qt_version_str = self._get_qt_version_str(version)
         nonempty = MetadataFactory._has_nonempty_downloads
 
@@ -1193,9 +1192,11 @@ class MetadataFactory:
 
         predicate = no_modules if not modules else all_modules if "all" in modules else specify_modules
         try:
-            mod_metadata = self._fetch_module_metadata(
-                self.archive_id.to_folder(version, qt_version_str, extension), predicate=predicate
-            )
+            if is_sde:
+                folder = self.archive_id.to_folder(version, qt_version_str, QtRepoProperty.sde_ext(version))
+                mod_metadata = self._fetch_module_metadata(folder, predicate=predicate)
+            else:
+                mod_metadata = self._fetch_qt_module_metadata(version, qt_version_str, arch, predicate=predicate)
         except (AttributeError, ValueError) as e:
             raise ArchiveListError(f"Downloaded metadata is corrupted. {e}") from e
 
