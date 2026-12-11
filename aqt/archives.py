@@ -33,14 +33,7 @@ from xml.etree.ElementTree import Element  # noqa
 
 from defusedxml import ElementTree
 
-from aqt.exceptions import (
-    ArchiveConnectionError,
-    ArchiveDownloadError,
-    ArchiveListError,
-    ChecksumDownloadFailure,
-    CliInputError,
-    NoPackageFound,
-)
+from aqt.exceptions import ArchiveDownloadError, ArchiveListError, ChecksumDownloadFailure, CliInputError, NoPackageFound
 from aqt.helper import Settings, effective_package_name, get_hash, getUrl, ssplit
 from aqt.metadata import ArchiveId, MetadataFactory, QtRepoProperty, Version
 
@@ -503,7 +496,7 @@ class QtArchives:
             target_folder = self._main_repo_folder(os_segment, folder)
             try:
                 xml = self._download_update_xml(posixpath.join(target_folder, "Updates.xml"), silent=True)
-            except (ArchiveConnectionError, ArchiveDownloadError):
+            except ArchiveDownloadError:
                 continue
             if xml:
                 results.append(UpdateXmls(target_folder, xml))

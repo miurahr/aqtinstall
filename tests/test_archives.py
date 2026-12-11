@@ -9,8 +9,8 @@ from typing import Dict, Iterable, List, Set
 import pytest
 
 from aqt.archives import ModuleToPackage, QtArchives, QtPackage, SrcDocExamplesArchives, ToolArchives, Updates
-from aqt.exceptions import ArchiveListError, NoPackageFound
-from aqt.helper import Settings
+from aqt.exceptions import ArchiveConnectionError, ArchiveListError, NoPackageFound
+from aqt.helper import Settings, retry_on_bad_connection
 from aqt.metadata import QtRepoProperty, Version
 
 
@@ -731,21 +731,28 @@ def test_missing_extension_version(monkeypatch, missing, qualified):
         )
 
 
-@pytest.mark.parametrize("modules,all_extra", [([], False), (["qt3d"], False), (["all"], True)])
-def test_install_split_windows_qt3d(monkeypatch, modules, all_extra):
+@pytest.mark.parametrize(
+    "modules,all_extra,connection_failure",
+    [([], False, False), (["qt3d"], False, False), (["all"], True, False), (["qt3d"], False, True), (["all"], True, True)],
+)
+def test_install_split_windows_qt3d(monkeypatch, modules, all_extra, connection_failure):
     arch = "win64_msvc2022_64"
     root = "online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64"
     base_package = f"qt.qt6.6121.{arch}"
     qt3d_package = f"qt.qt6.6121.addons.qt3d.{arch}"
+    fallback = "https://fallback.example.com/qt"
     requests = []
+    Settings.config.set("mirrors", "fallbacks", fallback)
     monkeypatch.setattr(QtRepoProperty, "known_extensions", lambda version: {})
 
     def download(self, url, silent=False):
-        requests.append(url)
+        requests.append((self.base, url))
         if url == f"{root}/Updates.xml":
             package, archive = base_package, "qtbase-test.7z"
         else:
             assert url == f"{root}_qt3d/Updates.xml"
+            if connection_failure and self.base == Settings.baseurl:
+                raise ArchiveConnectionError("Primary split catalog is unreachable")
             package, archive = qt3d_package, "qt3d-test.7z"
         return f"""<Updates><PackageUpdate>
           <Name>{package}</Name><Version>6.12.1-123</Version>
@@ -756,15 +763,23 @@ def test_install_split_windows_qt3d(monkeypatch, modules, all_extra):
         </PackageUpdate></Updates>"""
 
     monkeypatch.setattr(QtArchives, "_download_update_xml", download)
-    archives = QtArchives(
-        "windows", "desktop", "6.12.1", arch, Settings.baseurl, modules=modules, all_extra=all_extra
+    archives = retry_on_bad_connection(
+        lambda base: QtArchives("windows", "desktop", "6.12.1", arch, base, modules=modules, all_extra=all_extra),
+        Settings.baseurl,
     ).get_packages()
 
-    assert archives[0].pkg_update_name == base_package
-    assert requests[0] == f"{root}/Updates.xml"
+    catalog_paths = [f"{root}/Updates.xml"]
     if modules:
-        assert requests[1:] == [f"{root}_qt3d/Updates.xml"]
+        catalog_paths.append(f"{root}_qt3d/Updates.xml")
+    expected_requests = [(Settings.baseurl, path) for path in catalog_paths]
+    if connection_failure:
+        expected_requests.extend((fallback, path) for path in catalog_paths)
+    assert requests == expected_requests
+
+    assert archives[0].pkg_update_name == base_package
+    if modules:
         assert len(archives) == 2
+        assert archives[1].base_url == (fallback if connection_failure else Settings.baseurl)
         assert archives[1].archive_path == f"{root}_qt3d/{qt3d_package}/6.12.1-123qt3d-test.7z"
         assert archives[1].archive_install_path == "6.12.1/msvc2022_64"
     else:
