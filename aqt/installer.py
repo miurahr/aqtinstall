@@ -401,6 +401,8 @@ class Cli:
                     "When providing arguments to --use-official-installer, exactly 2 arguments are required: "
                     "--use-official-installer email password"
                 )
+            if sevenzip_options:
+                raise CliInputError("'--7z-option' is not supported with '--use-official-installer'.")
 
             self.logger.info("Using official Qt installer")
 
@@ -843,6 +845,9 @@ class Cli:
         """Execute commercial Qt installation"""
         if print_version:
             self.show_aqt_version()
+
+        if getattr(args, "sevenzip_options", None):
+            raise CliInputError("'--7z-option' is not supported with 'install-qt-official'.")
 
         try:
             if args.override:
@@ -1756,6 +1761,11 @@ def installer(
     gc.collect()
 
     if tarfile.is_tarfile(archive):
+        if sevenzip_options:
+            logger.warning(
+                "'--7z-option' only applies to external 7zip archives and is ignored for tar archive: %s",
+                archive.name,
+            )
         with tarfile.open(archive) as tar_archive:
             if hasattr(tarfile, "data_filter"):
                 tar_archive.extractall(filter="tar", path=base_dir)
@@ -1785,6 +1795,11 @@ def installer(
                 msg = "\n".join(filter(None, [f"Extraction error: {cpe.returncode}", cpe.stdout, cpe.stderr]))
                 raise ArchiveExtractionError(msg) from cpe
     elif zipfile.is_zipfile(archive):
+        if sevenzip_options:
+            logger.warning(
+                "'--7z-option' only applies to external 7zip archives and is ignored for zip archive: %s",
+                archive.name,
+            )
         with zipfile.ZipFile(archive) as zip_archive:
             zip_archive.extractall(path=base_dir)
     else:

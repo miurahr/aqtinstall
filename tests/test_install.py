@@ -2108,3 +2108,59 @@ def test_install_installer_passes_7z_options(monkeypatch, tmp_path):
         "-mmt4",
         str(archive_path),
     ]
+
+
+@pytest.mark.parametrize("fmt", ["tar", "zip"])
+def test_install_installer_warns_7z_options_for_tar_and_zip(monkeypatch, tmp_path, fmt):
+    import io
+    import tarfile
+    import zipfile
+
+    records = []
+
+    class RecordingQueue:
+        def put_nowait(self, log_record):
+            if log_record is not None:
+                records.append(log_record)
+
+        def get(self, *args):
+            return None
+
+    monkeypatch.setattr("aqt.installer.get_hash", lambda *args, **kwargs: "")
+    monkeypatch.setattr("aqt.installer.downloadBinaryFile", lambda *args: None)
+
+    archive_name = f"pkg.{fmt}"
+    archive_path = tmp_path / archive_name
+    if fmt == "tar":
+        with tarfile.open(archive_path, "w") as tf:
+            data = b"hello"
+            info = tarfile.TarInfo(name="hello.txt")
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    else:
+        with zipfile.ZipFile(archive_path, "w") as zf:
+            zf.writestr("hello.txt", b"hello")
+
+    out_dir = tmp_path / "out"
+    installer(
+        qt_package=QtPackage(
+            "name",
+            "base_url",
+            "archive_path",
+            archive_name,
+            "sub",
+            "package_desc",
+            "pkg_update_name",
+        ),
+        base_dir=str(out_dir),
+        command="7z",
+        queue=RecordingQueue(),
+        archive_dest=tmp_path,
+        settings_ini=Settings.configfile,
+        keep=True,
+        sevenzip_options=["-xr!*.dSYM"],
+    )
+
+    assert (out_dir / "sub" / "hello.txt").read_bytes() == b"hello"
+    warnings = [r.getMessage() for r in records if r.levelno == logging.WARNING]
+    assert any("--7z-option" in msg and fmt in msg and archive_name in msg for msg in warnings)

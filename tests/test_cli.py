@@ -350,6 +350,42 @@ def test_set_7zip_allows_7z_options_with_external(monkeypatch):
     assert cli._set_sevenzip("my_7z", ["-xr!*.dSYM"]) == "my_7z"
 
 
+def test_install_qt_official_rejects_7z_options():
+    cli = Cli()
+    cli._setup_settings()
+    args = cli.parser.parse_args(["install-qt-official", "desktop", "gcc_64", "6.8.1", "--7z-option=-xr!*.dSYM"])
+    with pytest.raises(CliInputError) as err:
+        cli.run_install_qt_commercial(args, print_version=False)
+    assert "--7z-option" in format(err.value)
+    assert "install-qt-official" in format(err.value)
+
+
+def test_install_qt_use_official_installer_rejects_7z_options(monkeypatch):
+    cli = Cli()
+    cli._setup_settings()
+    monkeypatch.setattr("aqt.installer.EXT7Z", False)
+    monkeypatch.setattr("aqt.installer.subprocess.run", lambda *args, **kwargs: None)
+    monkeypatch.setattr(Cli, "_determine_qt_version", staticmethod(lambda *a, **kw: "6.8.1"))
+    args = cli.parser.parse_args(
+        [
+            "install-qt",
+            "linux",
+            "desktop",
+            "6.8.1",
+            "-E",
+            "7z",
+            "--7z-option=-xr!*.dSYM",
+            "--use-official-installer",
+            "u@e.com",
+            "pw",
+        ]
+    )
+    with pytest.raises(CliInputError) as err:
+        cli.run_install_qt(args)
+    assert "--7z-option" in format(err.value)
+    assert "--use-official-installer" in format(err.value)
+
+
 @pytest.mark.parametrize(
     "archive_dest, keep, temp_dir, expect, should_make_dir",
     (
