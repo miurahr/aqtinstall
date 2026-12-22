@@ -405,6 +405,13 @@ are described here:
     The Linux/Mac port of 7-zip is called ``p7zip``, and you can install it with brew_ on Mac,
     or on Linux with your package manager.
 
+.. option:: --7z-option <option>
+
+    Pass an extra option to the external 7zip command. This option can be repeated
+    and requires ``--external`` (or external 7zip fallback); it is not supported
+    with the built-in py7zr_ extractor. Use ``=`` syntax when the option starts
+    with ``-``, for example ``--7z-option=-xr!*.dSYM``.
+
 .. _py7zr: https://pypi.org/project/py7zr/
 .. _7-zip: https://www.7-zip.org/
 .. _Choco: https://community.chocolatey.org/packages/7zip/
