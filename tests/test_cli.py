@@ -308,6 +308,48 @@ def test_set_7zip_chooses_p7zr_when_ext_missing(monkeypatch, capsys, fallback_ex
     assert capsys.readouterr()[1] == ""
 
 
+def test_cli_parse_7z_options():
+    cli = Cli()
+    args = cli.parser.parse_args(
+        [
+            "install-qt",
+            "mac",
+            "desktop",
+            "6.8.0",
+            "-E",
+            "7z",
+            "--7z-option=-xr!*.dSYM",
+            "--7z-option=-mmt4",
+        ]
+    )
+    assert args.sevenzip_options == ["-xr!*.dSYM", "-mmt4"]
+
+    default_args = cli.parser.parse_args(["install-qt", "mac", "desktop", "6.8.0"])
+    assert default_args.sevenzip_options == []
+
+
+def test_set_7zip_rejects_7z_options_without_external(monkeypatch):
+    cli = Cli()
+    cli._setup_settings()
+    monkeypatch.setattr("aqt.installer.EXT7Z", False)
+    monkeypatch.setattr(
+        "aqt.installer.subprocess.run",
+        lambda *args, **kwargs: pytest.fail("Should not invoke external 7zip"),
+    )
+    with pytest.raises(CliInputError) as err:
+        cli._set_sevenzip(None, ["-xr!*.dSYM"])
+    assert "--external" in format(err.value)
+    assert "py7zr" in format(err.value)
+
+
+def test_set_7zip_allows_7z_options_with_external(monkeypatch):
+    cli = Cli()
+    cli._setup_settings()
+    monkeypatch.setattr("aqt.installer.EXT7Z", False)
+    monkeypatch.setattr("aqt.installer.subprocess.run", lambda *args, **kwargs: None)
+    assert cli._set_sevenzip("my_7z", ["-xr!*.dSYM"]) == "my_7z"
+
+
 @pytest.mark.parametrize(
     "archive_dest, keep, temp_dir, expect, should_make_dir",
     (

@@ -2059,3 +2059,52 @@ def test_install_installer_unrecognized_archive_format(monkeypatch):
             keep=False,
         )
     assert "unrecognized archive format" in format(err.value)
+
+
+def test_install_installer_passes_7z_options(monkeypatch, tmp_path):
+    from aqt.installer import SEVENZIP_SIGNATURE
+
+    captured = {}
+
+    def mock_subprocess_run(args, **kwargs):
+        captured["args"] = args
+        return type("Proc", (), {"stdout": ""})()
+
+    monkeypatch.setattr("aqt.installer.get_hash", lambda *args, **kwargs: "")
+    monkeypatch.setattr("aqt.installer.downloadBinaryFile", lambda *args: None)
+    monkeypatch.setattr("aqt.installer.subprocess.run", mock_subprocess_run)
+
+    archive_path = tmp_path / "pkg.7z"
+    archive_path.write_bytes(SEVENZIP_SIGNATURE + b"fake-payload")
+
+    installer(
+        qt_package=QtPackage(
+            "name",
+            "base_url",
+            "archive_path",
+            "pkg.7z",
+            "sub",
+            "package_desc",
+            "pkg_update_name",
+        ),
+        base_dir=str(tmp_path / "out"),
+        command="7z",
+        queue=MockMultiprocessingManager.Queue(),
+        archive_dest=tmp_path,
+        settings_ini=Settings.configfile,
+        keep=True,
+        sevenzip_options=["-xr!*.dSYM", "-mmt4"],
+    )
+
+    expected_base_dir = f"{tmp_path / 'out'}/sub"
+    assert captured["args"] == [
+        "7z",
+        "x",
+        "-aoa",
+        "-bd",
+        "-y",
+        f"-o{expected_base_dir}",
+        "-xr!*.dSYM",
+        "-mmt4",
+        str(archive_path),
+    ]

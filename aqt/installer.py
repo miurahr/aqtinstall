@@ -40,7 +40,7 @@ from logging import getLogger
 from logging.handlers import QueueHandler
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import List, Optional, Tuple, cast
+from typing import List, Optional, Sequence, Tuple, cast
 
 import aqt
 from aqt.archives import QtArchives, QtPackage, SrcDocExamplesArchives, ToolArchives
@@ -132,6 +132,7 @@ class CommonInstallArgParser(BaseArgumentParser):
     base: Optional[str]
     timeout: Optional[float]
     external: Optional[str]
+    sevenzip_options: List[str]
     internal: bool
     keep: bool
     archive_dest: Optional[str]
@@ -225,7 +226,7 @@ class Cli:
             )
             return Cli.UNHANDLED_EXCEPTION_CODE
 
-    def _set_sevenzip(self, external: Optional[str]) -> Optional[str]:
+    def _set_sevenzip(self, external: Optional[str], sevenzip_options: Optional[Sequence[str]] = None) -> Optional[str]:
         sevenzip = external
         fallback = Settings.zipcmd
         if sevenzip is None:
@@ -234,6 +235,11 @@ class Cli:
                 self.logger.warning("You can use the  '--external | -E' flags to select your own extraction tool.")
                 sevenzip = fallback
             else:
+                if sevenzip_options:
+                    raise CliInputError(
+                        "'--7z-option' requires an external 7zip command (specify '--external' / '-E'); "
+                        "it is not supported with the built-in py7zr extractor."
+                    )
                 # Just use py7zr
                 return None
         try:
@@ -369,7 +375,8 @@ class Cli:
         else:
             timeout = (Settings.connection_timeout, Settings.response_timeout)
         modules = args.modules
-        sevenzip = self._set_sevenzip(args.external)
+        sevenzip_options = args.sevenzip_options
+        sevenzip = self._set_sevenzip(args.external, sevenzip_options)
         if args.base is not None:
             if not self._check_mirror(args.base):
                 raise CliInputError(
@@ -485,7 +492,15 @@ class Cli:
 
         with TemporaryDirectory() as temp_dir:
             _archive_dest = Cli.choose_archive_dest(archive_dest, keep, temp_dir)
-            run_installer(qt_archives.get_packages(), base_dir, sevenzip, keep, _archive_dest, dry_run=dry_run)
+            run_installer(
+                qt_archives.get_packages(),
+                base_dir,
+                sevenzip,
+                keep,
+                _archive_dest,
+                dry_run=dry_run,
+                sevenzip_options=sevenzip_options,
+            )
 
             if dry_run:
                 return
@@ -560,7 +575,8 @@ class Cli:
             timeout = (args.timeout, args.timeout)
         else:
             timeout = (Settings.connection_timeout, Settings.response_timeout)
-        sevenzip = self._set_sevenzip(args.external)
+        sevenzip_options = args.sevenzip_options
+        sevenzip = self._set_sevenzip(args.external, sevenzip_options)
         modules = getattr(args, "modules", None)  # `--modules` is invalid for `install-src`
         archives = args.archives
         all_extra = True if modules is not None and "all" in modules else False
@@ -582,7 +598,13 @@ class Cli:
         with TemporaryDirectory() as temp_dir:
             _archive_dest = Cli.choose_archive_dest(archive_dest, keep, temp_dir)
             run_installer(
-                srcdocexamples_archives.get_packages(), base_dir, sevenzip, keep, _archive_dest, dry_run=args.dry_run
+                srcdocexamples_archives.get_packages(),
+                base_dir,
+                sevenzip,
+                keep,
+                _archive_dest,
+                dry_run=args.dry_run,
+                sevenzip_options=sevenzip_options,
             )
         self.logger.info("Finished installation")
 
@@ -629,7 +651,8 @@ class Cli:
             base_dir = os.getcwd()
         else:
             base_dir = output_dir
-        sevenzip = self._set_sevenzip(args.external)
+        sevenzip_options = args.sevenzip_options
+        sevenzip = self._set_sevenzip(args.external, sevenzip_options)
         keep: bool = args.keep or Settings.always_keep_archives
         archive_dest: Optional[str] = args.archive_dest
         if args.base is not None:
@@ -666,7 +689,15 @@ class Cli:
             )
             with TemporaryDirectory() as temp_dir:
                 _archive_dest = Cli.choose_archive_dest(archive_dest, keep, temp_dir)
-                run_installer(tool_archives.get_packages(), base_dir, sevenzip, keep, _archive_dest, dry_run=args.dry_run)
+                run_installer(
+                    tool_archives.get_packages(),
+                    base_dir,
+                    sevenzip,
+                    keep,
+                    _archive_dest,
+                    dry_run=args.dry_run,
+                    sevenzip_options=sevenzip_options,
+                )
         self.logger.info("Finished installation")
         self.logger.info("Time elapsed: {time:.8f} second".format(time=time.perf_counter() - start_time))
 
@@ -1338,6 +1369,16 @@ class Cli:
             help="Specify connection timeout for download site.(default: 5 sec)",
         )
         subparser.add_argument("-E", "--external", nargs="?", help="Specify external 7zip command path.")
+        subparser.add_argument(
+            "--7z-option",
+            dest="sevenzip_options",
+            action="append",
+            default=[],
+            help=(
+                "Pass an extra option to the external 7zip command (requires --external). "
+                "Repeatable; use '=' for flags starting with '-', e.g. --7z-option=-xr!*.dSYM."
+            ),
+        )
         subparser.add_argument("--internal", action="store_true", help="Use internal extractor.")
         subparser.add_argument(
             "-k",
@@ -1551,6 +1592,7 @@ def run_installer(
     keep: bool,
     archive_dest: Path,
     dry_run: bool = False,
+    sevenzip_options: Optional[Sequence[str]] = None,
 ):
 
     if dry_run:
@@ -1577,8 +1619,9 @@ def run_installer(
     listener.start()
     #
     tasks = []
+    extra_7z_opts = tuple(sevenzip_options) if sevenzip_options else None
     for arc in archives:
-        tasks.append((arc, base_dir, sevenzip, queue, archive_dest, Settings.configfile, keep))
+        tasks.append((arc, base_dir, sevenzip, queue, archive_dest, Settings.configfile, keep, extra_7z_opts))
     ctx = multiprocessing.get_context("spawn")
     if is_64bit():
         pool = ctx.Pool(Settings.concurrency, init_worker_sh, (), 4)
@@ -1675,6 +1718,7 @@ def installer(
     archive_dest: Path,
     settings_ini: str,
     keep: bool,
+    sevenzip_options: Optional[Sequence[str]] = None,
 ) -> None:
     """
     Installer function to download archive files and extract it.
@@ -1724,7 +1768,16 @@ def installer(
             with py7zr.SevenZipFile(archive, "r") as szf:
                 szf.extractall(path=base_dir)
         else:
-            command_args = [command, "x", "-aoa", "-bd", "-y", "-o{}".format(base_dir), str(archive)]
+            command_args = [
+                command,
+                "x",
+                "-aoa",
+                "-bd",
+                "-y",
+                "-o{}".format(base_dir),
+                *(sevenzip_options or ()),
+                str(archive),
+            ]
             try:
                 proc = subprocess.run(command_args, capture_output=True, check=True, text=True)
                 logger.debug(proc.stdout)
