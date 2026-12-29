@@ -484,7 +484,7 @@ def test_cli_official_commands_propagate_subprocess_errors(monkeypatch, tmp_path
     monkeypatch.setattr("aqt.commercial.prepare_installer", lambda *args, **kwargs: installer_path)
 
     def fail_save_output(cmd, timeout):
-        raise subprocess.CalledProcessError(127, cmd, stderr="missing lib")
+        raise subprocess.CalledProcessError(127, cmd, output="stdout diag", stderr="missing lib")
 
     def fail_run(cmd, timeout):
         raise subprocess.CalledProcessError(3, cmd)
@@ -494,6 +494,8 @@ def test_cli_official_commands_propagate_subprocess_errors(monkeypatch, tmp_path
 
     assert Cli().run(["list-qt-official", "wasm"]) == 1
     _, err = capsys.readouterr()
+    assert "stdout diag" in err
+    assert "missing lib" in err
     assert "PLEASE FILE A BUG REPORT" not in err
 
     assert (
@@ -514,3 +516,11 @@ def test_cli_official_commands_propagate_subprocess_errors(monkeypatch, tmp_path
     _, err = capsys.readouterr()
     assert "PLEASE FILE A BUG REPORT" not in err
     assert "Qt installation completed successfully" not in err
+
+
+def test_install_qt_official_early_error_with_missing_temp_dir(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr("aqt.helper.get_default_local_temp_path", lambda: tmp_path / "nonexistent")
+    assert Cli().run(["install-qt-official"]) == 1
+    _, err = capsys.readouterr()
+    assert "target, arch, and version are required" in err
+    assert "PLEASE FILE A BUG REPORT" not in err

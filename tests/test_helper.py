@@ -522,3 +522,28 @@ def test_safely_run_success_and_timeout_preserved(monkeypatch):
         helper.safely_run(cmd, timeout=30)
     with pytest.raises(subprocess.TimeoutExpired):
         helper.safely_run_save_output(cmd, timeout=30)
+
+
+def test_safely_run_timeout_redacts_credentials(monkeypatch):
+    cmd = ["installer", "--email", "user@example.com", "--pw", "secret-pw", "search", "qt"]
+
+    def mock_timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=30, output="out", stderr="err")
+
+    monkeypatch.setattr(subprocess, "run", mock_timeout)
+    for fn in (helper.safely_run, helper.safely_run_save_output):
+        with pytest.raises(subprocess.TimeoutExpired) as exc:
+            fn(cmd, timeout=30)
+        assert exc.value.timeout == 30
+        assert exc.value.output == "out"
+        assert exc.value.stderr == "err"
+        assert "secret-pw" not in str(exc.value)
+        assert "user@example.com" not in str(exc.value)
+        assert "***" in str(exc.value)
+        assert exc.value.__cause__ is None
+        assert exc.value.__suppress_context__ is True
+
+
+def test_qt_installer_cleanup_missing_dir(monkeypatch, tmp_path):
+    monkeypatch.setattr("aqt.helper.get_default_local_temp_path", lambda: tmp_path / "nonexistent")
+    Settings.qt_installer_cleanup()
