@@ -1,5 +1,7 @@
+import logging
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import List, Optional
@@ -413,3 +415,102 @@ def test_list_qt_official_package_search(monkeypatch, search_term):
         args.append(search_term)
     assert Cli().run(args) == 0
     assert calls == [(search_term, "user@example.com", "test-password")]
+
+
+def test_commercial_installer_failure_does_not_log_success(monkeypatch, tmp_path, caplog):
+    installer_path = tmp_path / "tmp" / "qt-online-installer"
+    monkeypatch.setattr("aqt.helper.get_default_local_temp_path", lambda: tmp_path / "tmp")
+    monkeypatch.setattr("aqt.helper.get_default_local_cache_path", lambda: tmp_path / "cache")
+    monkeypatch.setattr("aqt.commercial.get_qt_installer_name", lambda: "qt-online-installer")
+    monkeypatch.setattr("aqt.commercial.download_installer", lambda *args, **kwargs: None)
+    monkeypatch.setattr("aqt.commercial.prepare_installer", lambda *args, **kwargs: installer_path)
+
+    def fail_run(cmd, timeout):
+        raise subprocess.CalledProcessError(3, cmd)
+
+    monkeypatch.setattr("aqt.commercial.safely_run", fail_run)
+
+    installer = CommercialInstaller(
+        target="",
+        arch="",
+        version=None,
+        username="user@example.com",
+        password="secret",
+        output_dir=str(tmp_path / "qt"),
+        override=["install", "qt.qt6.680.clang_64"],
+    )
+    with caplog.at_level(logging.INFO):
+        with pytest.raises(subprocess.CalledProcessError) as exc:
+            installer.install()
+
+    assert exc.value.returncode == 3
+    assert "Installation failed:" in caplog.text
+    assert "Qt installation completed successfully" not in caplog.text
+
+
+def test_commercial_installer_success_logs_completion(monkeypatch, tmp_path, caplog):
+    installer_path = tmp_path / "tmp" / "qt-online-installer"
+    monkeypatch.setattr("aqt.helper.get_default_local_temp_path", lambda: tmp_path / "tmp")
+    monkeypatch.setattr("aqt.helper.get_default_local_cache_path", lambda: tmp_path / "cache")
+    monkeypatch.setattr("aqt.commercial.get_qt_installer_name", lambda: "qt-online-installer")
+    monkeypatch.setattr("aqt.commercial.download_installer", lambda *args, **kwargs: None)
+    monkeypatch.setattr("aqt.commercial.prepare_installer", lambda *args, **kwargs: installer_path)
+    monkeypatch.setattr("aqt.commercial.safely_run", lambda cmd, timeout: None)
+
+    installer = CommercialInstaller(
+        target="",
+        arch="",
+        version=None,
+        username="user@example.com",
+        password="secret",
+        output_dir=str(tmp_path / "qt"),
+        override=["install", "qt.qt6.680.clang_64"],
+    )
+    with caplog.at_level(logging.INFO):
+        installer.install()
+
+    assert "Qt installation completed successfully" in caplog.text
+
+
+def test_cli_official_commands_propagate_subprocess_errors(monkeypatch, tmp_path, capsys):
+    installer_path = tmp_path / "tmp" / "qt-online-installer"
+    monkeypatch.setattr("aqt.helper.get_default_local_temp_path", lambda: tmp_path / "tmp")
+    monkeypatch.setattr("aqt.helper.get_default_local_cache_path", lambda: tmp_path / "cache")
+    monkeypatch.setattr("aqt.installer.get_qt_installer_name", lambda: "qt-online-installer")
+    monkeypatch.setattr("aqt.installer.download_installer", lambda *args, **kwargs: None)
+    monkeypatch.setattr("aqt.installer.prepare_installer", lambda *args, **kwargs: installer_path)
+    monkeypatch.setattr("aqt.commercial.get_qt_installer_name", lambda: "qt-online-installer")
+    monkeypatch.setattr("aqt.commercial.download_installer", lambda *args, **kwargs: None)
+    monkeypatch.setattr("aqt.commercial.prepare_installer", lambda *args, **kwargs: installer_path)
+
+    def fail_save_output(cmd, timeout):
+        raise subprocess.CalledProcessError(127, cmd, stderr="missing lib")
+
+    def fail_run(cmd, timeout):
+        raise subprocess.CalledProcessError(3, cmd)
+
+    monkeypatch.setattr("aqt.installer.safely_run_save_output", fail_save_output)
+    monkeypatch.setattr("aqt.commercial.safely_run", fail_run)
+
+    assert Cli().run(["list-qt-official", "wasm"]) == 1
+    _, err = capsys.readouterr()
+    assert "PLEASE FILE A BUG REPORT" not in err
+
+    assert (
+        Cli().run(
+            [
+                "install-qt-official",
+                "--email",
+                "user@example.com",
+                "--pw",
+                "secret",
+                "--override",
+                "install",
+                "pkg",
+            ]
+        )
+        == 1
+    )
+    _, err = capsys.readouterr()
+    assert "PLEASE FILE A BUG REPORT" not in err
+    assert "Qt installation completed successfully" not in err

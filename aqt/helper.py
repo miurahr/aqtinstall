@@ -740,18 +740,26 @@ def setup_logging(env_key="LOG_CFG"):
 
 
 def safely_run(cmd: List[str], timeout: int) -> None:
-    try:
-        subprocess.run(cmd, shell=False, timeout=timeout)
-    except Exception:
-        raise
+    result = subprocess.run(cmd, shell=False, timeout=timeout)
+    if result.returncode != 0:
+        raise subprocess.CalledProcessError(
+            result.returncode,
+            redact_credentials(cmd),
+            output=result.stdout,
+            stderr=result.stderr,
+        )
 
 
 def safely_run_save_output(cmd: List[str], timeout: int) -> Any:
-    try:
-        result = subprocess.run(cmd, shell=False, capture_output=True, text=True, timeout=timeout)
-        return result
-    except Exception:
-        raise
+    result = subprocess.run(cmd, shell=False, capture_output=True, text=True, timeout=timeout)
+    if result.returncode != 0:
+        raise subprocess.CalledProcessError(
+            result.returncode,
+            redact_credentials(cmd),
+            output=result.stdout,
+            stderr=result.stderr,
+        )
+    return result
 
 
 def extract_auth(args: List[str]) -> Tuple[Union[str, None], Union[str, None], Union[List[str], None]]:
