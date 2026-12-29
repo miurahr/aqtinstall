@@ -383,7 +383,7 @@ class CommercialInstaller:
         except Exception as e:
             self.logger.error(f"Installation failed: {str(e)}")
             raise
-        finally:
+        else:
             self.logger.info("Qt installation completed successfully")
 
     def _get_package_name(self) -> str:

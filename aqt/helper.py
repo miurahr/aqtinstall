@@ -722,7 +722,10 @@ class SettingsClass:
 
     def qt_installer_cleanup(self) -> None:
         """Clean tmp folder."""
-        for item in Path(self.qt_installer_temp_path).iterdir():
+        temp_path = Path(self.qt_installer_temp_path)
+        if not temp_path.exists():
+            return
+        for item in temp_path.iterdir():
             if item.is_dir():
                 shutil.rmtree(item)
             else:
@@ -741,17 +744,41 @@ def setup_logging(env_key="LOG_CFG"):
 
 def safely_run(cmd: List[str], timeout: int) -> None:
     try:
-        subprocess.run(cmd, shell=False, timeout=timeout)
-    except Exception:
-        raise
+        result = subprocess.run(cmd, shell=False, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        raise subprocess.TimeoutExpired(
+            redact_credentials(cmd),
+            e.timeout,
+            output=e.output,
+            stderr=e.stderr,
+        ) from None
+    if result.returncode != 0:
+        raise subprocess.CalledProcessError(
+            result.returncode,
+            redact_credentials(cmd),
+            output=result.stdout,
+            stderr=result.stderr,
+        )
 
 
 def safely_run_save_output(cmd: List[str], timeout: int) -> Any:
     try:
         result = subprocess.run(cmd, shell=False, capture_output=True, text=True, timeout=timeout)
-        return result
-    except Exception:
-        raise
+    except subprocess.TimeoutExpired as e:
+        raise subprocess.TimeoutExpired(
+            redact_credentials(cmd),
+            e.timeout,
+            output=e.output,
+            stderr=e.stderr,
+        ) from None
+    if result.returncode != 0:
+        raise subprocess.CalledProcessError(
+            result.returncode,
+            redact_credentials(cmd),
+            output=result.stdout,
+            stderr=result.stderr,
+        )
+    return result
 
 
 def extract_auth(args: List[str]) -> Tuple[Union[str, None], Union[str, None], Union[List[str], None]]:

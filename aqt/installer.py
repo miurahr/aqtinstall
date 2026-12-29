@@ -847,11 +847,16 @@ class Cli:
                 )
 
             commercial_installer.install()
-            Settings.qt_installer_cleanup()
-        except Exception as e:
-            self.logger.error(f"Error installing official installer: {str(e)}")
-        finally:
             self.logger.info("Done")
+        except AqtException:
+            raise
+        except Exception as e:
+            raise AqtException(f"Error installing official installer: {e}") from e
+        finally:
+            try:
+                Settings.qt_installer_cleanup()
+            except OSError as cleanup_err:
+                self.logger.warning(f"Failed to clean up temporary Qt installer directory: {cleanup_err}")
 
     def show_help(self, args=None):
         """Display help message"""
@@ -1079,10 +1084,24 @@ class Cli:
                     for line in output.stderr.splitlines():
                         self.logger.warning(line)
 
+        except subprocess.CalledProcessError as e:
+            if e.stdout:
+                stdout_text = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else e.stdout
+                self.logger.info(stdout_text)
+            if e.stderr:
+                stderr_text = e.stderr.decode(errors="replace") if isinstance(e.stderr, bytes) else e.stderr
+                for line in stderr_text.splitlines():
+                    self.logger.warning(line)
+            raise AqtException(f"Failed to list Qt official packages: {e}") from e
+        except AqtException:
+            raise
         except Exception as e:
-            self.logger.error(f"Failed to list Qt official packages: {e}")
+            raise AqtException(f"Failed to list Qt official packages: {e}") from e
         finally:
-            Settings.qt_installer_cleanup()
+            try:
+                Settings.qt_installer_cleanup()
+            except OSError as cleanup_err:
+                self.logger.warning(f"Failed to clean up temporary Qt installer directory: {cleanup_err}")
 
     def _warn_on_deprecated_command(self, old_name: str, new_name: str) -> None:
         self.logger.warning(
